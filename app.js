@@ -630,8 +630,14 @@ function vizitHTML(p, v){
     + '</div><div data-galerikutu></div></div>';
 }
 
+function ciftleriBul(){
+  var g = {};
+  VERI.forEach(function(p){ var k = p.d + "|" + nrm(p.h); (g[k] = g[k] || []).push(p); });
+  return g;
+}
 function ciz(){
   var liste = eslesenler();
+  var ciftler = ciftleriBul();
   sayimEl.innerHTML = liste.length === VERI.length
     ? '<b class="sayi">' + VERI.length + '</b> hastanın tamamı listeleniyor'
     : '<b class="sayi">' + liste.length + '</b> hasta bulundu';
@@ -649,10 +655,18 @@ function ciz(){
       +       '<span class="sayi">' + p._dosya + ' görüntü</span>'
       +       (p.t ? '<span class="tani-rozet">' + esc(p.t) + '</span>'
                    : '<span class="tani-yok">tanı girilmemiş</span>')
+      +       ((ciftler[p.d + "|" + nrm(p.h)] || []).length > 1 ? '<span class="tani-yok" style="color:var(--uyari)">2 klasörde</span>' : '')
       +     '</span></span>'
       +   '<span class="knum sayi">' + (p.v.length ? gunAy(p.v[p.v.length - 1].t) : "—") + '</span>'
       + '</button>'
-      + (ac ? '<div class="kgovde"><div class="tl">'
+      + (ac ? '<div class="kgovde">'
+              + ((ciftler[p.d + "|" + nrm(p.h)] || []).length > 1
+                  ? '<div class="serit uyari" style="margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">'
+                    + '<span>Bu hasta arşivde ' + ciftler[p.d + "|" + nrm(p.h)].length + ' ayrı klasörde: '
+                    + ciftler[p.d + "|" + nrm(p.h)].map(function(x){ return "<b>" + esc(x.h) + "</b>"; }).join(", ") + '.</span>'
+                    + '<button class="dg dg-mini" data-birlestir="1">Tek klasörde birleştir</button></div>'
+                  : '')
+              + '<div class="tl">'
               + p.v.map(function(v){ return vizitHTML(p, v); }).join("")
               + '</div><div class="eylemler">'
               + '<a class="dg dg-ana" href="https://drive.google.com/drive/folders/' + esc(p.g) + '" target="_blank" rel="noopener">Drive’da aç →</a>'
@@ -819,18 +833,18 @@ function buyutecKapat(){
 /* =========================================================
    6. SİLME
    ========================================================= */
-function onayIste(dugme, mesaj, eylem){
+function onayIste(dugme, mesaj, eylem, evetYazi, suruyorYazi){
   if(dugme.dataset.onay) return;
   var yer = document.createElement("span");
   yer.className = "onay";
-  yer.innerHTML = esc(mesaj) + ' <button type="button" class="evet">Sil</button><button type="button" class="hayir">Vazgeç</button>';
+  yer.innerHTML = esc(mesaj) + ' <button type="button" class="evet">' + esc(evetYazi || "Sil") + '</button><button type="button" class="hayir">Vazgeç</button>';
   dugme.style.display = "none"; dugme.dataset.onay = "1";
   dugme.parentNode.insertBefore(yer, dugme.nextSibling);
   function kapat(){ if(yer.parentNode) yer.remove(); dugme.style.display = ""; delete dugme.dataset.onay; }
   yer.querySelector(".hayir").addEventListener("click", function(e){ e.stopPropagation(); kapat(); });
   yer.querySelector(".evet").addEventListener("click", function(e){
     e.stopPropagation();
-    yer.textContent = "Siliniyor…";
+    yer.textContent = suruyorYazi || "Siliniyor…";
     eylem().then(function(m){ durumYaz(m || "Drive çöp kutusuna taşındı.", "iyi"); })
            .catch(function(err){ yer.textContent = err.message; setTimeout(kapat, 5000); });
   });
@@ -865,6 +879,72 @@ function silTeknik(p, vt, tek){
     delete v.k[tek];
     hazirla(); dizinKaydet(); cipleriKur(); ciz();
     return tek + " klasörü çöp kutusuna taşındı.";
+  });
+}
+
+/* ---------- aynı hastanın iki klasörünü birleştirme ----------
+   Görüntüler tek klasöre taşınır; aynı tarihli vizitler ve aynı teknik klasörleri iç içe
+   birleşir. Aynı ad ve boyutta olan dosya zaten vardır, kopyası çöpe gider. Boşalan
+   klasörler ve eski TANI dosyası çöp kutusuna taşınır; hiçbir şey kalıcı silinmez. */
+function hedefSec(grup){
+  return grup.slice().sort(function(a, b){
+    if(b.v.length !== a.v.length) return b.v.length - a.v.length;        /* çok vizitli olan kalır */
+    return (/[ÇĞİÖŞÜ]/.test(b.h) ? 1 : 0) - (/[ÇĞİÖŞÜ]/.test(a.h) ? 1 : 0); /* eşitse Türkçe yazılmış ad */
+  })[0];
+}
+function klasorIcerigi(id){
+  return hepsiniListele("'" + id + "' in parents and trashed = false", "id,name,mimeType,size,modifiedTime");
+}
+function dosyaTasi(id, eskiUst, yeniUst){
+  return istek(API + "/files/" + id + "?addParents=" + encodeURIComponent(yeniUst)
+             + "&removeParents=" + encodeURIComponent(eskiUst) + "&fields=id,parents", {
+    method: "PATCH", headers: { "Content-Type": "application/json; charset=UTF-8" }, body: "{}" });
+}
+function klasorleriBirlestir(kaynakId, hedefId, derinlik){
+  return Promise.all([klasorIcerigi(kaynakId), klasorIcerigi(hedefId)]).then(function(r){
+    var hedefte = {};
+    r[1].forEach(function(f){ (hedefte[f.name] = hedefte[f.name] || []).push(f); });
+    var zincir = Promise.resolve();
+    r[0].forEach(function(f){
+      zincir = zincir.then(function(){
+        var ayni = hedefte[f.name] || [];
+        var klasor = ayni.filter(function(x){ return x.mimeType === KLASOR; })[0];
+        if(f.mimeType === KLASOR && klasor && derinlik < 3){
+          return klasorleriBirlestir(f.id, klasor.id, derinlik + 1).then(function(){ return copeAt(f.id); });
+        }
+        var kopya = f.mimeType !== KLASOR && f.name.indexOf("TANI - ") !== 0
+                    && ayni.some(function(x){ return x.mimeType !== KLASOR && x.size === f.size; });
+        return kopya ? copeAt(f.id) : dosyaTasi(f.id, kaynakId, hedefId);
+      });
+    });
+    return zincir;
+  });
+}
+function hastalariBirlestir(p){
+  var grup = ciftleriBul()[p.d + "|" + nrm(p.h)] || [];
+  if(grup.length < 2) return Promise.reject(new Error("Birleştirilecek ikinci klasör bulunamadı."));
+  var hedef = hedefSec(grup), kaynaklar = grup.filter(function(x){ return x !== hedef; });
+  var zincir = Promise.resolve();
+  kaynaklar.forEach(function(k){
+    zincir = zincir.then(function(){ return klasorleriBirlestir(k.g, hedef.g, 1); })
+                   .then(function(){ return copeAt(k.g); });
+  });
+  return zincir.then(function(){
+    /* birden çok TANI dosyası kaldıysa en yenisi kalır */
+    return klasorIcerigi(hedef.g).then(function(l){
+      var tanilar = l.filter(function(f){ return f.mimeType !== KLASOR && f.name.indexOf("TANI - ") === 0; })
+                     .sort(function(a, b){ return a.modifiedTime < b.modifiedTime ? 1 : -1; });
+      return Promise.all(tanilar.slice(1).map(function(f){ return copeAt(f.id).catch(function(){}); }));
+    });
+  }).then(function(){ return hastaTazele(hedef); }).then(function(){
+    kaynaklar.forEach(function(k){
+      var i = VERI.indexOf(k); if(i >= 0) VERI.splice(i, 1);
+      delete acik[k.d + "|" + k.h];
+    });
+    acik[hedef.d + "|" + hedef.h] = true;
+    hazirla(); dizinKaydet(); cipleriKur(); ciz();
+    return kaynaklar.map(function(k){ return k.h; }).join(", ") + " klasörü " + hedef.h
+         + " ile birleştirildi; boşalan klasör çöp kutusunda.";
   });
 }
 
@@ -1082,8 +1162,9 @@ function yolCiz(){
   if(kilitliHasta){ ip.textContent = ""; }
   else if(ad.length >= 3 && yeniDoku){
     var p = hastaBul(yeniDoku, ad);
-    ip.textContent = p ? ("Arşivde var — " + p.v.length + " vizit kayıtlı. Yeni vizit bu hastaya eklenecek.")
-                       : "Arşivde yok — yeni hasta klasörü açılacak.";
+    ip.textContent = !p ? "Arşivde yok, yeni hasta klasörü açılacak."
+      : (p.h !== ad ? "Arşivde \"" + p.h + "\" olarak kayıtlı (" + p.v.length + " vizit). Yeni vizit bu klasöre eklenecek."
+                    : "Arşivde var, " + p.v.length + " vizit kayıtlı. Yeni vizit bu hastaya eklenecek.");
   } else ip.textContent = "";
 }
 
@@ -1196,6 +1277,7 @@ function kayitOlustur(){
   var yuklenecek = secilenDosyalar.filter(function(x){ return x.t; });
   /* Tanı yalnızca değiştiyse yazılır; boş bırakmak mevcut tanıya dokunmaz. */
   var mevcutHasta = hastaBul(doku, ad);
+  if(mevcutHasta) ad = mevcutHasta.h;   /* yazim farki olsa da (I/İ, U/Ü, S/Ş) arsivdeki mevcut klasor kullanilir */
   var taniYaz = !!tani && nrm(tani) !== nrm((mevcutHasta && mevcutHasta.t) || "");
   var tamam = [], yukSay = {};   /* gönderilen/var olan dosyalar · teknik başına yeni yüklenen */
   durduruldu = false;
@@ -1217,7 +1299,13 @@ function kayitOlustur(){
   var yuklendi = 0, atlandi = 0, basarisiz = [];
 
   klasorSagla(doku, kokId)
-    .then(function(d){ return klasorSagla(ad, d.id); })
+    .then(function(d){
+      /* Var olan hastanin klasoru adla degil kimlikle bulunur; yazim farki yeni klasor acmaz. */
+      if(!mevcutHasta || !mevcutHasta.g) return klasorSagla(ad, d.id);
+      return istek(API + "/files/" + mevcutHasta.g + "?fields=id,name,trashed")
+        .then(function(f){ return (f && f.id && !f.trashed) ? f : klasorSagla(ad, d.id); })
+        .catch(function(){ return klasorSagla(ad, d.id); });
+    })
     .then(function(h){ hastaKlasor = h; return klasorSagla(tk, h.id); })
     .then(function(v){
       vizitKlasor = v;
@@ -1373,6 +1461,13 @@ function olaylariBagla(){
     if(bas){
       var id = bas.closest(".kart").dataset.id;
       acik[id] = !acik[id]; ciz();
+      return;
+    }
+    var bl = e.target.closest("[data-birlestir]");
+    if(bl){
+      var pb = kartHastasi(bl); if(!pb) return;
+      onayIste(bl, "Klasörler birleştirilsin mi? Görüntüler tek klasöre taşınır, boşalan klasör çöp kutusuna gider.",
+               function(){ return hastalariBirlestir(pb); }, "Birleştir", "Birleştiriliyor…");
       return;
     }
     var ve = e.target.closest("[data-vizitekle]");
