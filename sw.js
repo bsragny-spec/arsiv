@@ -1,5 +1,5 @@
 /* Basit kabuk önbelleği — uygulama çevrimdışı açılır, veriler Drive'dan gelir. */
-var SURUM = "arsiv-202610211430";
+var SURUM = "arsiv-202612161800";
 var KABUK = ["./", "./index.html", "./app.js?v=202610161430", "./config.js?v=202610161430"];
 
 self.addEventListener("install", function (e) {
