@@ -671,6 +671,7 @@ function ciz(){
               + '</div><div class="eylemler">'
               + '<a class="dg dg-ana" href="https://drive.google.com/drive/folders/' + esc(p.g) + '" target="_blank" rel="noopener">Drive’da aç →</a>'
               + '<button class="dg" data-vizitekle="1">Vizit ekle</button>'
+              + (p.v.length >= 2 ? '<button class="dg" data-karsilastir="1">Karşılaştır</button>' : '')
               + '<button class="dg" data-taniduzenle="1">' + (p.t ? "Tanıyı değiştir" : "Tanı ekle") + '</button>'
               + '<button class="dg" data-adduzenle="1">Adı değiştir</button>'
               + '<button class="x" data-silhasta="1" title="Hastanın tamamını sil" style="margin-left:auto">✕</button>'
@@ -722,6 +723,14 @@ function cipleriKur(){
     function(v){ fTek = v; cipleriKur(); ciz(); });
   doldur($("ftani"), [{ ad: "Tanısı olanlar", v: "var" }, { ad: "Tanısı olmayanlar", v: "yok" }], fTani,
     function(v){ fTani = v; cipleriKur(); ciz(); });
+  var n = taniOnerileri().reduce(function(a, g){ return a + (g.supheli ? 0 : g.hastalar.length); }, 0);
+  var sc = document.createElement("button");
+  sc.className = "cip std-cip"; sc.type = "button";
+  sc.textContent = n ? "Standartlaştır · " + n : "Tanı standardı";
+  if(!n) sc.className = "cip";
+  sc.addEventListener("click", standartPaneliAc);
+  $("ftani").appendChild(sc);
+  taniListesiGuncelle();
 }
 
 /* =========================================================
@@ -957,25 +966,23 @@ function taniDuzenle(dugme, p){
   var kutu = document.createElement("div");
   kutu.setAttribute("data-taniform", "1");
   kutu.style.cssText = "margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center";
-  kutu.innerHTML = '<input type="text" style="flex:1;min-width:200px" value="' + esc(p.t || "") + '" placeholder="ör. UVEA MELANOM">'
-    + '<button class="dg dg-ana dg-mini" data-kaydet>Kaydet</button>';
+  kutu.innerHTML = '<input type="text" list="tanilistesi" style="flex:1;min-width:200px" value="' + esc(p.t || "") + '" placeholder="ör. UVEA MELANOM">'
+    + '<button class="dg dg-ana dg-mini" data-kaydet>Kaydet</button>'
+    + '<span class="not" data-taniyeni style="flex-basis:100%"></span>';
   dugme.closest(".eylemler").after(kutu);
-  var inp = kutu.querySelector("input");
+  var inp = kutu.querySelector("input"), onizleme = kutu.querySelector("[data-taniyeni]");
   buyukHarfBagla(inp);
+  inp.addEventListener("input", function(){
+    var ham = inp.value.trim(), std = taniStandart(ham);
+    onizleme.textContent = ham && std !== ham ? "Kaydedilecek: " + std : "";
+  });
   inp.focus();
   kutu.querySelector("[data-kaydet]").addEventListener("click", function(){
-    var metin = inp.value.trim();
+    var metin = taniStandart(inp.value.trim());
     kartDurum(dugme, "Kaydediliyor…", "");
-    hepsiniListele("'" + p.g + "' in parents and trashed = false", "id,name,mimeType")
-      .then(function(l){
-        var eskiler = l.filter(function(x){ return x.mimeType !== KLASOR && (x.name === "TANI.txt" || x.name.indexOf("TANI - ") === 0); });
-        var adim = metin ? metinDosyasi("TANI - " + dosyaAdiTemiz(metin) + ".txt", "TANI: " + metin + "\n", p.g) : Promise.resolve();
-        return adim.then(function(){
-          return Promise.all(eskiler.map(function(x){ return copeAt(x.id).catch(function(){}); }));
-        });
-      })
+    taniYazHasta(p, metin)
       .then(function(){
-        p.t = metin; hazirla(); dizinKaydet(); cipleriKur(); ciz();
+        hazirla(); dizinKaydet(); cipleriKur(); ciz();
         durumYaz(metin ? "Tanı kaydedildi." : "Tanı silindi.", "iyi");
       })
       .catch(function(err){ kartDurum(dugme, err.message, "kotu"); });
@@ -1195,9 +1202,15 @@ function formBasCiz(){
     : "Doku, ad, vizit tarihi ve en az bir teknik seç.";
   $("tab-yeni").textContent = p ? "Vizit ekle" : "Yeni kayıt";
   var ip = $("tanipucu");
-  ip.hidden = !p;
-  ip.textContent = !p ? "" : (p.t ? "Hastanın kayıtlı tanısı. Değiştirmezsen aynen kalır."
-                                   : "Bu hastanın kayıtlı tanısı yok.");
+  ip.dataset.temel = !p ? "" : (p.t ? "Hastanın kayıtlı tanısı. Değiştirmezsen aynen kalır."
+                                    : "Bu hastanın kayıtlı tanısı yok.");
+  taniOnizle();
+}
+function taniOnizle(){
+  var ip = $("tanipucu"); if(!ip) return;
+  var ham = $("ntani").value.trim(), std = taniStandart(ham);
+  var metin = ham && std !== ham ? "Kaydedilecek: " + std : (ip.dataset.temel || "");
+  ip.textContent = metin; ip.hidden = !metin;
 }
 
 function vizitEkleBaslat(p, tarih){
@@ -1273,7 +1286,7 @@ function kapatmaOnayiniKaldir(){
 
 function kayitOlustur(){
   var doku = yeniDoku, ad = $("nad").value.trim(), tk = tarihKodu();
-  var tekler = seciliTeknikler(), tani = $("ntani").value.trim();
+  var tekler = seciliTeknikler(), tani = taniStandart($("ntani").value.trim());
   var yuklenecek = secilenDosyalar.filter(function(x){ return x.t; });
   /* Tanı yalnızca değiştiyse yazılır; boş bırakmak mevcut tanıya dokunmaz. */
   var mevcutHasta = hastaBul(doku, ad);
@@ -1422,6 +1435,546 @@ function kayitOlustur(){
 }
 
 /* =========================================================
+   8b. TANI STANDARDI
+   Kurallar: uvea lezyonlarında KOROİD / SİLİYER CİSİM / İRİS ayrımı UVEA
+   olarak yazılır; taraf bilgisi (sağ/sol/bilateral) tanıya girmez; aynı tanının
+   yazım farkları (NEVUS/NEVÜS, MELANOMU/MELANOM, HEMANGİOM/HEMANJİYOM…) tek
+   biçimde toplanır. Yeni girilen tanı kaydedilirken de aynı kural uygulanır.
+   ========================================================= */
+var TANI_KELIME = {
+  KONJONKTIVA:"KONJONKTİVA", KONJONTIVA:"KONJONKTİVA", "KONJONTİVA":"KONJONKTİVA", ONJONTIVA:"KONJONKTİVA",
+  "ONJONTİVA":"KONJONKTİVA", KONJONKTIVAL:"KONJONKTİVA", "KONJONKTİVAL":"KONJONKTİVA",
+  ORBITA:"ORBİTA", ORBITAL:"ORBİTA", "ORBİTAL":"ORBİTA",
+  RETINA:"RETİNA", RETINAL:"RETİNA", "RETİNAL":"RETİNA",
+  KOROID:"KOROİD", KORORID:"KOROİD", IRIS:"İRİS", SILIYER:"SİLİYER", CISIM:"CİSİM",
+  NEVUS:"NEVÜS", NEVUSU:"NEVÜS", "NEVÜSÜ":"NEVÜS",
+  MELANOMU:"MELANOM", MELANOMA:"MELANOM",
+  METASTAZI:"METASTAZ", "METASTAZİ":"METASTAZ",
+  HEMANGIOM:"HEMANJİYOM", "HEMANGİOM":"HEMANJİYOM", HEMANJIOM:"HEMANJİYOM", "HEMANJİOM":"HEMANJİYOM",
+  "HEAMGİOM":"HEMANJİYOM", HEAMGIOM:"HEMANJİYOM", HEMANJIYOM:"HEMANJİYOM", "HEMANJİYOMU":"HEMANJİYOM",
+  HEMANGIOBLASTOM:"HEMANJİYOBLASTOM", "HEMANGİOBLASTOM":"HEMANJİYOBLASTOM", "HEMANJİOBLASTOM":"HEMANJİYOBLASTOM",
+  LENFANGIOM:"LENFANJİYOM", "LENFANGİOM":"LENFANJİYOM",
+  OSTEOMU:"OSTEOM",
+  RETINOBLASTOM:"RETİNOBLASTOM", RETINOBLASTOMA:"RETİNOBLASTOM", "RETİNOBLASTOMA":"RETİNOBLASTOM",
+  "RETİNOBLASOM":"RETİNOBLASTOM", RETINOBLASOM:"RETİNOBLASTOM",
+  ASTROSITOM:"ASTROSİTOM",
+  "MELANOSİTOMU":"MELANOSİTOM", MELANOSITOM:"MELANOSİTOM", MELANOSITOMU:"MELANOSİTOM",
+  "MELANOSİTOZİS":"MELANOSİTOZ", MELANOSITOZIS:"MELANOSİTOZ", MELANOSITOZ:"MELANOSİTOZ",
+  "MELANOZİS":"MELANOSİTOZ", MELANOZIS:"MELANOSİTOZ",
+  "LOSEMİK":"LÖSEMİK", LOSEMIK:"LÖSEMİK", OKULER:"OKÜLER", "İNTRAOKULER":"İNTRAOKÜLER", INTRAOKULER:"İNTRAOKÜLER",
+  KIST:"KİST", "KİSTİ":"KİST", KISTI:"KİST",
+  NODUL:"NODÜL", "NODULÜ":"NODÜL", "NODÜLÜ":"NODÜL",
+  PECHR:"PEHCR", KOMBINE:"KOMBİNE", HAMARTOMU:"HAMARTOM",
+  PLEOMORFIK:"PLEOMORFİK", KAPILLER:"KAPİLLER", SKLEROMALAZI:"SKLEROMALAZİ", OPASITE:"OPASİTE",
+  PUPILLER:"PUPİLLER", INFLAMASYON:"İNFLAMASYON", PSODOTUMOR:"PSÖDOTÜMÖR", "PSÖDOTUMOR":"PSÖDOTÜMÖR",
+  MEDULLOEPITELYOM:"MEDULLOEPİTELYOM", MEDULLOEPITELYOMA:"MEDULLOEPİTELYOM", "MEDULLOEPİTELYOMA":"MEDULLOEPİTELYOM",
+  LAKRIMAL:"LAKRİMAL", GLAND:"BEZ", KORNEAL:"KORNEA"
+};
+var TANI_TARAF = { "SAĞ":1, SAG:1, SOL:1, "BİLATERAL":1, BILATERAL:1, OD:1, OS:1, OU:1 };
+var TANI_ISTISNA = {
+  "CB MEDULLOEPİTELYOM":"SİLİYER CİSİM MEDULLOEPİTELYOM",
+  "KOROİD NEVÜS HALO":"UVEA HALO NEVÜS",
+  "UVEA CHRPE":"RPE CHRPE",
+  "ENUC SOKET":"ANOFTALMİK SOKET",
+  "ORBİTA DERMOİD":"ORBİTA DERMOİD KİST",
+  "OKÜLER-DERMAL MELANOSİTOZ":"OKÜLODERMAL MELANOSİTOZ",
+  "OKULODERMAL MELANOSİTOZ":"OKÜLODERMAL MELANOSİTOZ",
+  "SUBRETİNAL KAN":"SUBRETİNAL KANAMA",
+  "RETİNA TAMOXIFEN TOX":"RETİNA TAMOKSİFEN TOKSİSİTESİ",
+  "RPE KOMBİNE HAMARTOM":"RETİNA VE RPE KOMBİNE HAMARTOM",
+  "KONJONKTİVA SKLEROMALAZİ":"SKLEROMALAZİ",
+  "ROSAI DORFMAN":"ROSAI-DORFMAN",
+  "PSÖDOTÜMÖR ORBİTA":"ORBİTA PSÖDOTÜMÖR",
+  "ORBİTA SEBASE KANSER":"ORBİTA SEBASE KARSİNOM",
+  "RETİNA RETİNOBLASTOM":"RETİNOBLASTOM",
+  "RETİNOBLASTOM ONSEGMENT":"RETİNOBLASTOM ÖN SEGMENT TUTULUMU",
+  "OPTİK SİNİR MELANOSİTOM":"OPTİK DİSK MELANOSİTOM",
+  "OPTİK SİNİR OPTİK GLİOM":"OPTİK SİNİR GLİOM",
+  "RETİNA VPT":"RETİNA VAZOPROLİFERATİF TÜMÖR"
+};
+var UVEA_LEZYON = { "MELANOM":1, "NEVÜS":1, "HALO NEVÜS":1, "METASTAZ":1, "HEMANJİYOM":1, "OSTEOM":1,
+                    "LENFOMA":1, "MELANOSİTOZ":1, "PEHCR":1, "HİPERPİGMENTASYON":1 };
+var UVEA_YER = /^(?:(?:KOROİD|SİLİYER CİSİM|CB|İRİS|UVEA)\s+)+/;
+
+function taniStandart(ham){
+  var s = trUpper(String(ham || "")).replace(/\s*-\s*/g, "-").replace(/\s+/g, " ").trim();
+  if(!s) return "";
+  s = s.split(" ").map(function(k){
+    return k.split("-").map(function(p){ return TANI_KELIME[p] || p; }).join("-");
+  }).filter(function(k){ return !TANI_TARAF[k]; }).join(" ");
+  if(TANI_ISTISNA[s]) s = TANI_ISTISNA[s];
+  var m = UVEA_YER.exec(s);
+  if(m){
+    var lez = s.slice(m[0].length);
+    if(UVEA_LEZYON[lez]) s = "UVEA " + lez;
+  }
+  return s;
+}
+
+window.__taniStandart = taniStandart;   /* testler için */
+
+/* Öneri listesi: arşivde zaten standart biçimde duran tanılar, sık kullanılan önce */
+function taniListesiGuncelle(){
+  var dl = $("tanilistesi");
+  if(!dl){ dl = document.createElement("datalist"); dl.id = "tanilistesi"; document.body.appendChild(dl); }
+  var say = {};
+  VERI.forEach(function(p){ var t = taniStandart(p.t); if(t) say[t] = (say[t] || 0) + 1; });
+  dl.innerHTML = Object.keys(say).sort(function(a, b){ return say[b] - say[a] || (a < b ? -1 : 1); })
+    .map(function(t){ return '<option value="' + esc(t) + '">'; }).join("");
+}
+
+/* Bir hastanın tanısını Drive'a yazar: yeni TANI dosyası açılır, eskiler çöp kutusuna gider. */
+function taniYazHasta(p, metin){
+  return hepsiniListele("'" + p.g + "' in parents and trashed = false", "id,name,mimeType")
+    .then(function(l){
+      var eskiler = l.filter(function(x){ return x.mimeType !== KLASOR && (x.name === "TANI.txt" || x.name.indexOf("TANI - ") === 0); });
+      var adim = metin ? metinDosyasi("TANI - " + dosyaAdiTemiz(metin) + ".txt", "TANI: " + metin + "\n", p.g) : Promise.resolve();
+      return adim.then(function(){
+        return Promise.all(eskiler.map(function(x){ return copeAt(x.id).catch(function(){}); }));
+      });
+    })
+    .then(function(){ p.t = metin; });
+}
+
+/* Standarda uymayan tanılar: eski → yeni gruplar. Tanı alanında hasta adı duranlar ayrıca işaretlenir. */
+function taniOnerileri(){
+  var adlar = {};
+  VERI.forEach(function(p){ adlar[nrm(p.h)] = 1; });
+  var gruplar = {}, liste = [];
+  VERI.forEach(function(p){
+    if(!p.t) return;
+    var yeni, supheli = false;
+    if(adlar[nrm(p.t)]){ yeni = ""; supheli = true; }
+    else { yeni = taniStandart(p.t); if(yeni === p.t) return; }
+    var k = p.t + "\u0000" + yeni;
+    if(!gruplar[k]){ gruplar[k] = { eski: p.t, yeni: yeni, supheli: supheli, hastalar: [] }; liste.push(gruplar[k]); }
+    gruplar[k].hastalar.push(p);
+  });
+  liste.sort(function(a, b){
+    if(a.supheli !== b.supheli) return a.supheli ? 1 : -1;
+    return a.yeni < b.yeni ? -1 : (a.yeni > b.yeni ? 1 : (a.eski < b.eski ? -1 : 1));
+  });
+  return liste;
+}
+
+var kipAcik = null;
+function kipKapat(){
+  if(!kipAcik) return;
+  document.removeEventListener("keydown", kipKapat.tus);
+  kipAcik.remove(); kipAcik = null;
+}
+kipKapat.tus = function(e){ if(e.key === "Escape" && kipAcik && !kipAcik.dataset.mesgul) kipKapat(); };
+function kipAc(icerik){
+  kipKapat();
+  var kap = document.createElement("div");
+  kap.className = "kip";
+  kap.innerHTML = '<div class="kip-kutu" role="dialog" aria-modal="true">' + icerik + '</div>';
+  kap.addEventListener("click", function(e){ if(e.target === kap && !kap.dataset.mesgul) kipKapat(); });
+  document.body.appendChild(kap);
+  document.addEventListener("keydown", kipKapat.tus);
+  kipAcik = kap;
+  return kap;
+}
+
+function standartPaneliAc(){
+  var oneriler = taniOnerileri();
+  var hastaSay = oneriler.reduce(function(a, g){ return a + (g.supheli ? 0 : g.hastalar.length); }, 0);
+  var kap = kipAc(
+      '<div class="kip-bas"><div><h3>Tanı standardı</h3>'
+    + '<p class="not">KOROİD, SİLİYER CİSİM ve İRİS ayrımı uvea lezyonlarında UVEA olarak yazılır; taraf bilgisi tanıya girmez; '
+    + 'aynı tanının farklı yazımları tek biçimde toplanır. Eski TANI dosyaları çöp kutusuna gider.</p></div>'
+    + '<button type="button" class="kapat-x" data-kipkapat aria-label="Kapat">✕</button></div>'
+    + (oneriler.length
+        ? '<div class="std-liste">' + oneriler.map(function(g, i){
+            return '<label class="std-satir' + (g.supheli ? ' supheli' : '') + '">'
+              + '<input type="checkbox" data-std="' + i + '"' + (g.supheli ? '' : ' checked') + '>'
+              + '<span class="std-eski">' + esc(g.eski) + '</span><span class="std-ok">→</span>'
+              + '<span class="std-yeni">' + (g.supheli ? '<i>tanıyı sil (tanı yerine isim yazılmış)</i>' : esc(g.yeni)) + '</span>'
+              + '<span class="std-say sayi">' + g.hastalar.length + '</span></label>';
+          }).join("") + '</div>'
+        : '<div class="serit iyi">Bütün tanılar standarda uygun.</div>')
+    + '<div class="kip-alt"><span class="durum" data-stddurum>'
+    + (oneriler.length ? '<b class="sayi">' + hastaSay + '</b> hastanın tanısı düzeltilecek.' : '') + '</span>'
+    + (oneriler.length ? '<button type="button" class="dg dg-ana" data-stduygula>Seçilenleri uygula</button>' : '')
+    + '<button type="button" class="dg" data-kipkapat>Kapat</button></div>'
+  );
+  kap.querySelectorAll("[data-kipkapat]").forEach(function(b){ b.addEventListener("click", kipKapat); });
+  var durum = kap.querySelector("[data-stddurum]");
+  function secili(){
+    return Array.prototype.filter.call(kap.querySelectorAll("[data-std]"), function(c){ return c.checked; })
+      .map(function(c){ return oneriler[parseInt(c.dataset.std, 10)]; });
+  }
+  kap.querySelectorAll("[data-std]").forEach(function(c){
+    c.addEventListener("change", function(){
+      var n = secili().reduce(function(a, g){ return a + g.hastalar.length; }, 0);
+      durum.innerHTML = '<b class="sayi">' + n + '</b> hastanın tanısı düzeltilecek.';
+    });
+  });
+  var uygula = kap.querySelector("[data-stduygula]");
+  if(!uygula) return;
+  uygula.addEventListener("click", function(){
+    var isler = [];
+    secili().forEach(function(g){ g.hastalar.forEach(function(p){ isler.push({ p: p, yeni: g.yeni }); }); });
+    if(!isler.length){ durum.textContent = "Seçili satır yok."; return; }
+    kap.dataset.mesgul = "1";
+    uygula.disabled = true;
+    kap.querySelectorAll("[data-std],[data-kipkapat]").forEach(function(x){ x.disabled = true; });
+    var biten = 0, hata = 0;
+    durum.textContent = "Düzeltiliyor… 0 / " + isler.length;
+    sinirliParalel(isler, 3, function(x){
+      return taniYazHasta(x.p, x.yeni)
+        .catch(function(){ hata++; })
+        .then(function(){ biten++; durum.textContent = "Düzeltiliyor… " + biten + " / " + isler.length; });
+    }).then(function(){
+      hazirla(); dizinKaydet(); cipleriKur(); ciz(); taniListesiGuncelle();
+      delete kap.dataset.mesgul;
+      kap.querySelectorAll("[data-kipkapat]").forEach(function(x){ x.disabled = false; });
+      var mesaj = (isler.length - hata) + " hastanın tanısı standart biçime getirildi."
+        + (hata ? " " + hata + " hastada hata oldu; tekrar deneyebilirsin." : "");
+      durum.className = "durum " + (hata ? "kotu" : "iyi");
+      durum.textContent = mesaj;
+      durumYaz(mesaj, hata ? "kotu" : "iyi");
+    });
+  });
+}
+
+/* =========================================================
+   8c. EXCEL — filtrelenmiş listeyi dışa aktarma
+   Küçük bir XLSX yazıcısı: dosyada yazar olarak yalnız "Hidayet Sener" bulunur.
+   ========================================================= */
+var XLSX_YAZAR = "Hidayet Sener";
+var CRC_TABLO = (function(){
+  var t = new Uint32Array(256);
+  for(var n = 0; n < 256; n++){ var c = n; for(var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(b){ var c = 0xFFFFFFFF; for(var i = 0; i < b.length; i++) c = CRC_TABLO[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zipYap(dosyalar){
+  var enc = new TextEncoder(), parcalar = [], merkez = [], konum = 0;
+  function u16(v){ return [v & 255, (v >>> 8) & 255]; }
+  function u32(v){ return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]; }
+  dosyalar.forEach(function(f){
+    var ad = enc.encode(f.ad), veri = enc.encode(f.icerik), crc = crc32(veri);
+    var bas = [].concat([0x50,0x4B,0x03,0x04], u16(20), u16(0x0800), u16(0), u16(0), u16(0x21),
+                        u32(crc), u32(veri.length), u32(veri.length), u16(ad.length), u16(0));
+    parcalar.push(new Uint8Array(bas), ad, veri);
+    merkez.push({ ad: ad, crc: crc, n: veri.length, konum: konum });
+    konum += bas.length + ad.length + veri.length;
+  });
+  var mBas = konum, mUzun = 0;
+  merkez.forEach(function(m){
+    var h = [].concat([0x50,0x4B,0x01,0x02], u16(20), u16(20), u16(0x0800), u16(0), u16(0), u16(0x21),
+                      u32(m.crc), u32(m.n), u32(m.n), u16(m.ad.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(m.konum));
+    parcalar.push(new Uint8Array(h), m.ad);
+    mUzun += h.length + m.ad.length;
+  });
+  parcalar.push(new Uint8Array([].concat([0x50,0x4B,0x05,0x06], u16(0), u16(0), u16(merkez.length), u16(merkez.length),
+                                         u32(mUzun), u32(mBas), u16(0))));
+  var toplam = parcalar.reduce(function(a, p){ return a + p.length; }, 0), out = new Uint8Array(toplam), o = 0;
+  parcalar.forEach(function(p){ out.set(p, o); o += p.length; });
+  return out;
+}
+function xmlKac(s){
+  return String(s == null ? "" : s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function sutunHarf(i){ var s = ""; i++; while(i > 0){ var m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
+function excelTarih(t){
+  var m = /^(\d{4})(\d{2})(\d{2})$/.exec(String(t || "")) || /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(t || ""));
+  if(!m) return null;
+  return Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 86400000);
+}
+/* sayfalar: [{ ad, sutunlar:[{b:başlık, g:genişlik, tarih:bool}], satirlar:[[...]] }] */
+function xlsxYap(sayfalar){
+  var simdi = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  var dosyalar = [];
+  var ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    + '<Default Extension="xml" ContentType="application/xml"/>'
+    + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+    + sayfalar.map(function(s, i){ return '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'; }).join("")
+    + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+    + '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>';
+  dosyalar.push({ ad: "[Content_Types].xml", icerik: ct });
+  dosyalar.push({ ad: "_rels/.rels", icerik: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+    + '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>' });
+  dosyalar.push({ ad: "docProps/core.xml", icerik: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+    + '<dc:creator>' + XLSX_YAZAR + '</dc:creator><cp:lastModifiedBy>' + XLSX_YAZAR + '</cp:lastModifiedBy>'
+    + '<dcterms:created xsi:type="dcterms:W3CDTF">' + simdi + '</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">' + simdi + '</dcterms:modified></cp:coreProperties>' });
+  var tanimlar = [];
+  dosyalar.push({ ad: "xl/_rels/workbook.xml.rels", icerik: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    + sayfalar.map(function(s, i){ return '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>'; }).join("")
+    + '<Relationship Id="rId' + (sayfalar.length + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>' });
+  dosyalar.push({ ad: "xl/styles.xml", icerik: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+    + '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd.mm.yyyy"/></numFmts>'
+    + '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+    + '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFE2EFEE"/><bgColor indexed="64"/></patternFill></fill></fills>'
+    + '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+    + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+    + '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    + '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'
+    + '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
+    + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>' });
+  sayfalar.forEach(function(s, si){
+    var sonSutun = sutunHarf(s.sutunlar.length - 1), sonSatir = s.satirlar.length + 1;
+    var satirXml = ['<row r="1">' + s.sutunlar.map(function(c, ci){
+      return '<c r="' + sutunHarf(ci) + '1" t="inlineStr" s="1"><is><t>' + xmlKac(c.b) + '</t></is></c>'; }).join("") + '</row>'];
+    s.satirlar.forEach(function(r, ri){
+      var n = ri + 2;
+      satirXml.push('<row r="' + n + '">' + r.map(function(v, ci){
+        var ref = sutunHarf(ci) + n;
+        if(v == null || v === "") return "";
+        if(s.sutunlar[ci].tarih){ var d = excelTarih(v); if(d != null) return '<c r="' + ref + '" s="2"><v>' + d + '</v></c>'; }
+        if(typeof v === "number" && isFinite(v)) return '<c r="' + ref + '"><v>' + v + '</v></c>';
+        return '<c r="' + ref + '" t="inlineStr"><is><t xml:space="preserve">' + xmlKac(v) + '</t></is></c>';
+      }).join("") + '</row>');
+    });
+    var DL = "\u0024", TK = "\u0027";   /* $ ve ' karakterleri: aralık adresi için */
+    tanimlar.push('<definedName name="_xlnm._FilterDatabase" localSheetId="' + si + '" hidden="1">' + TK
+      + xmlKac(s.ad).split(TK).join(TK + TK) + TK + "!" + DL + "A" + DL + "1:" + DL + sonSutun + DL + sonSatir + '</definedName>');
+    dosyalar.push({ ad: "xl/worksheets/sheet" + (si + 1) + ".xml", icerik: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      + '<sheetViews><sheetView workbookViewId="0"' + (si === 0 ? ' tabSelected="1"' : '') + '><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+      + '<cols>' + s.sutunlar.map(function(c, ci){ return '<col min="' + (ci + 1) + '" max="' + (ci + 1) + '" width="' + (c.g || 14) + '" customWidth="1"/>'; }).join("") + '</cols>'
+      + '<sheetData>' + satirXml.join("") + '</sheetData>'
+      + '<autoFilter ref="A1:' + sonSutun + sonSatir + '"/></worksheet>' });
+  });
+  dosyalar.splice(4, 0, { ad: "xl/workbook.xml", icerik: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+    + '<sheets>' + sayfalar.map(function(s, i){ return '<sheet name="' + xmlKac(s.ad) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>'; }).join("") + '</sheets>'
+    + '<definedNames>' + tanimlar.join("") + '</definedNames></workbook>' });
+  return zipYap(dosyalar);
+}
+function dosyaIndir(veri, ad, tur){
+  var blob = new Blob([veri], { type: tur });
+  try{
+    var dosya = new File([blob], ad, { type: tur });
+    if(navigator.canShare && navigator.canShare({ files: [dosya] }) && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)){
+      return navigator.share({ files: [dosya], title: ad }).catch(function(){});
+    }
+  }catch(e){}
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = ad;
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  return Promise.resolve();
+}
+function bugunYazi(){ var d = new Date(); return ("0" + d.getDate()).slice(-2) + "." + ("0" + (d.getMonth() + 1)).slice(-2) + "." + d.getFullYear(); }
+function exceleAktar(){
+  var liste = eslesenler();
+  if(!liste.length){ durumYaz("Aktarılacak hasta yok.", ""); return; }
+  var satirlar = liste.map(function(p){
+    var tekler = Object.keys(p._tek || {}).sort(function(a, b){ return TEKNIKLER.indexOf(a) - TEKNIKLER.indexOf(b); });
+    return [p.h, p.d, p.t || "", p.v.length, p.v.length ? p.v[0].t : "", p.v.length ? p.v[p.v.length - 1].t : "",
+            tekler.join(", "), p._dosya || 0, "https://drive.google.com/drive/folders/" + p.g];
+  });
+  var veri = xlsxYap([{ ad: "Arşiv", sutunlar: [
+      { b: "Hasta", g: 30 }, { b: "Doku", g: 16 }, { b: "Tanı", g: 34 }, { b: "Vizit", g: 8 },
+      { b: "İlk vizit", g: 12, tarih: true }, { b: "Son vizit", g: 12, tarih: true },
+      { b: "Teknikler", g: 34 }, { b: "Görüntü", g: 10 }, { b: "Drive", g: 60 } ], satirlar: satirlar }]);
+  dosyaIndir(veri, "Arşiv listesi " + bugunYazi() + ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  durumYaz(liste.length + " hasta Excel'e aktarıldı.", "iyi");
+}
+
+/* =========================================================
+   8d. KARŞILAŞTIRMA — aynı tekniği iki vizitte yan yana
+   ========================================================= */
+var karsDurum = null;
+function teknikDosyalari(p, vt, tek){
+  var anahtar = p.g + "|" + vt + "|" + tek;
+  if(galeriOnbellek[anahtar]) return Promise.resolve(galeriOnbellek[anahtar]);
+  var v = null;
+  for(var i = 0; i < p.v.length; i++){ if(p.v[i].t === vt){ v = p.v[i]; break; } }
+  if(!v || !v.k[tek]) return Promise.resolve([]);
+  return hepsiniListele("'" + v.k[tek].id + "' in parents and trashed = false", "id,name,mimeType,size,thumbnailLink,webViewLink")
+    .then(function(d){
+      d = d.filter(function(f){ return f.mimeType !== KLASOR; })
+           .sort(function(a, b){ return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0); });
+      galeriOnbellek[anahtar] = d; return d;
+    });
+}
+function karsVizitleri(p, tek){ return p.v.filter(function(v){ return !!v.k[tek]; }).map(function(v){ return v.t; }); }
+function karsilastirAc(p){
+  var say = {};
+  p.v.forEach(function(v){ Object.keys(v.k).forEach(function(k){ say[k] = (say[k] || 0) + 1; }); });
+  var tekler = Object.keys(say).sort(function(a, b){
+    return (say[b] >= 2) - (say[a] >= 2) || TEKNIKLER.indexOf(a) - TEKNIKLER.indexOf(b);
+  });
+  if(!tekler.length){ durumYaz("Bu hastada teknik klasörü yok.", ""); return; }
+  karsKapat();
+  var kap = document.createElement("div");
+  kap.className = "kars";
+  kap.innerHTML =
+      '<div class="kars-ust"><span class="kars-ad">' + esc(p.h) + '</span>'
+    + '<span class="kars-cipler">' + tekler.map(function(t){ return '<button type="button" class="kars-cip" data-ktek="' + esc(t) + '">' + esc(t) + '</button>'; }).join("") + '</span>'
+    + '<label class="kars-esz"><input type="checkbox" data-kesz checked> Birlikte gez</label>'
+    + '<button type="button" class="dg dg-mini" data-kkapat>Kapat ✕</button></div>'
+    + '<div class="kars-panolar">'
+    + ['sol', 'sag'].map(function(y){
+        return '<div class="kars-pano" data-pano="' + y + '"><div class="kars-pbas">'
+          + '<select data-kvt aria-label="Vizit"></select>'
+          + '<span class="kars-sayac sayi" data-ksay></span>'
+          + '<button type="button" class="kars-gez" data-kgez="-1" aria-label="Önceki">‹</button>'
+          + '<button type="button" class="kars-gez" data-kgez="1" aria-label="Sonraki">›</button></div>'
+          + '<div class="kars-resim"><img data-kimg alt=""><span class="not" data-kbos></span></div>'
+          + '<div class="kars-dad" data-kad></div></div>';
+      }).join("")
+    + '</div>';
+  document.body.appendChild(kap);
+  karsDurum = { kap: kap, p: p, tek: null, esz: true, pano: { sol: { vt: null, i: 0, d: [] }, sag: { vt: null, i: 0, d: [] } } };
+  kap.querySelector("[data-kkapat]").addEventListener("click", karsKapat);
+  kap.querySelector("[data-kesz]").addEventListener("change", function(){ karsDurum.esz = this.checked; });
+  kap.querySelectorAll("[data-ktek]").forEach(function(b){ b.addEventListener("click", function(){ karsTeknik(b.dataset.ktek); }); });
+  kap.querySelectorAll(".kars-pano").forEach(function(el){
+    var y = el.dataset.pano;
+    el.querySelector("[data-kvt]").addEventListener("change", function(){ karsVizit(y, this.value); });
+    el.querySelectorAll("[data-kgez]").forEach(function(b){
+      b.addEventListener("click", function(){ karsGez(y, parseInt(b.dataset.kgez, 10)); });
+    });
+  });
+  document.addEventListener("keydown", karsTus);
+  karsTeknik(tekler[0]);
+}
+function karsTeknik(tek){
+  var D = karsDurum; if(!D) return;
+  D.tek = tek;
+  D.kap.querySelectorAll("[data-ktek]").forEach(function(b){ b.setAttribute("aria-pressed", String(b.dataset.ktek === tek)); });
+  var vt = karsVizitleri(D.p, tek);
+  ["sol", "sag"].forEach(function(y){
+    var sel = D.kap.querySelector('[data-pano="' + y + '"] [data-kvt]');
+    sel.innerHTML = vt.map(function(t){ return '<option value="' + esc(t) + '">' + esc(gunAy(t)) + '</option>'; }).join("");
+  });
+  karsVizit("sol", vt[0]);
+  karsVizit("sag", vt[vt.length - 1]);
+}
+function karsVizit(y, vt){
+  var D = karsDurum; if(!D) return;
+  var P = D.pano[y], el = D.kap.querySelector('[data-pano="' + y + '"]');
+  P.vt = vt; P.i = 0; P.d = [];
+  el.querySelector("[data-kvt]").value = vt;
+  el.querySelector("[data-kbos]").textContent = "Açılıyor…";
+  el.querySelector("[data-kimg]").removeAttribute("src");
+  var tek = D.tek;
+  teknikDosyalari(D.p, vt, tek).then(function(d){
+    if(karsDurum !== D || D.tek !== tek || P.vt !== vt) return;
+    P.d = d; P.i = 0; karsCiz(y);
+  }).catch(function(err){ el.querySelector("[data-kbos]").textContent = err.message; });
+}
+function karsCiz(y){
+  var D = karsDurum; if(!D) return;
+  var P = D.pano[y], el = D.kap.querySelector('[data-pano="' + y + '"]');
+  var img = el.querySelector("[data-kimg]"), bos = el.querySelector("[data-kbos]");
+  el.querySelector("[data-ksay]").textContent = P.d.length ? (P.i + 1) + " / " + P.d.length : "";
+  if(!P.d.length){ img.removeAttribute("src"); img.hidden = true; bos.textContent = "Bu vizitte " + D.tek + " görüntüsü yok."; el.querySelector("[data-kad]").textContent = ""; return; }
+  var f = P.d[P.i];
+  img.hidden = false; bos.textContent = "";
+  img.alt = f.name;
+  el.querySelector("[data-kad]").textContent = f.name;
+  img.onerror = function(){
+    img.onerror = null;
+    istek(API + "/files/" + f.id + "?alt=media").then(function(r){
+      if(r && r.blob) return r.blob().then(function(b){ img.src = URL.createObjectURL(b); });
+    }).catch(function(){});
+  };
+  img.src = f.thumbnailLink ? f.thumbnailLink.replace(/=s\d+$/, "=s1600") : "";
+  if(!f.thumbnailLink) img.onerror();
+}
+function karsGez(y, adim){
+  var D = karsDurum; if(!D) return;
+  var hedef = D.esz ? ["sol", "sag"] : [y];
+  hedef.forEach(function(k){
+    var P = D.pano[k]; if(!P.d.length) return;
+    P.i = (P.i + adim + P.d.length) % P.d.length;
+    karsCiz(k);
+  });
+}
+function karsTus(e){
+  if(!karsDurum) return;
+  if(e.target && /^(SELECT|INPUT)$/.test(e.target.tagName) && e.key !== "Escape") return;
+  if(e.key === "Escape") karsKapat();
+  else if(e.key === "ArrowLeft") karsGez("sol", -1);
+  else if(e.key === "ArrowRight") karsGez("sol", 1);
+}
+function karsKapat(){
+  if(!karsDurum) return;
+  document.removeEventListener("keydown", karsTus);
+  karsDurum.kap.remove();
+  karsDurum = null;
+}
+
+/* =========================================================
+   8e. Ameliyat listesinden gelen arama (adres #ara=AD SOYAD)
+   Ad adres çubuğunda kalmaz: okunur okunmaz adres temizlenir.
+   ========================================================= */
+var bekleyenArama = null;
+function aramaAdresiOku(){
+  var h = location.hash || "";
+  if(h.indexOf("#ara=") !== 0) return;
+  try{ bekleyenArama = decodeURIComponent(h.slice(5)).trim(); }catch(e){ bekleyenArama = null; }
+  try{ history.replaceState(null, "", location.pathname + location.search); }catch(e){}
+}
+function bekleyenAramayiUygula(){
+  if(!bekleyenArama || !qEl || !VERI.length) return;
+  var ad = bekleyenArama; bekleyenArama = null;
+  sekmeSec("ara");
+  fDoku = null; fTek = null; fTani = null; cipleriKur();
+  qEl.value = ad;
+  var liste = eslesenler();
+  if(liste.length === 1) acik[liste[0].d + "|" + liste[0].h] = true;
+  ciz();
+  if(liste.length === 1){
+    var k = sonucEl.querySelector(".kart");
+    if(k && k.scrollIntoView) try{ k.scrollIntoView({ block: "start" }); }catch(e){}
+  }
+}
+
+var EK_STIL = ".kip{position:fixed;inset:0;z-index:80;background:rgba(14,17,19,.42);display:flex;align-items:flex-start;justify-content:center;padding:calc(28px + env(safe-area-inset-top)) 14px 28px;overflow:auto;animation:belir .14s ease-out}"
+  + ".kip-kutu{width:100%;max-width:760px;background:var(--yuzey);border:1px solid var(--cizgi);border-radius:16px;box-shadow:var(--golge-3);padding:18px 18px 16px}"
+  + ".kip-bas{display:flex;gap:14px;align-items:flex-start;margin-bottom:12px} .kip-bas>div{flex:1;min-width:0}"
+  + ".kip-bas h3{font-family:\"Newsreader\",Georgia,serif;font-weight:500;font-size:23px;letter-spacing:-.012em;margin:0 0 4px}"
+  + ".kip-bas .not{margin:0}"
+  + ".std-liste{display:flex;flex-direction:column;border:1px solid var(--cizgi);border-radius:var(--yuvarlak);overflow:hidden;max-height:60vh;overflow-y:auto}"
+  + ".std-satir{display:grid;grid-template-columns:20px minmax(0,1fr) 16px minmax(0,1.1fr) 38px;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--cizgi-ince);font-size:13px;cursor:pointer}"
+  + ".std-satir:last-child{border-bottom:none} .std-satir:hover{background:var(--yuzey-2)}"
+  + ".std-satir input{width:16px;height:16px;accent-color:var(--vurgu);margin:0}"
+  + ".std-eski{color:var(--soluk);text-decoration:line-through;text-decoration-color:var(--cok-soluk);overflow-wrap:anywhere}"
+  + ".std-ok{color:var(--cok-soluk);text-align:center} .std-yeni{font-weight:600;color:var(--murekkep);overflow-wrap:anywhere}"
+  + ".std-satir.supheli .std-yeni{color:var(--uyari);font-weight:500}"
+  + ".std-say{justify-self:end;font-size:12px;color:var(--soluk);background:var(--yuzey-2);border-radius:999px;padding:2px 8px}"
+  + ".kip-alt{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px} .kip-alt .durum{flex:1;min-width:180px}"
+  + ".cip.std-cip{border-style:dashed;border-color:var(--uyari);color:var(--uyari);background:var(--uyari-yumusak)}"
+  + ".kars{position:fixed;inset:0;z-index:90;background:#0B0D0F;color:#fff;display:flex;flex-direction:column;animation:belir .16s ease-out}"
+  + ".kars-ust{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:calc(12px + env(safe-area-inset-top)) 14px 10px;border-bottom:1px solid rgba(255,255,255,.08)}"
+  + ".kars-ad{font-weight:600;font-size:14px;margin-right:4px}"
+  + ".kars-cipler{display:flex;gap:6px;flex-wrap:wrap;flex:1}"
+  + ".kars-cip{appearance:none;cursor:pointer;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#fff;border-radius:999px;padding:4px 11px;font-size:12px;font-weight:600}"
+  + ".kars-cip[aria-pressed=\"true\"]{background:#fff;color:#0B0D0F;border-color:#fff}"
+  + ".kars-esz{display:flex;align-items:center;gap:6px;font-size:12.5px;opacity:.85;cursor:pointer} .kars-esz input{accent-color:#4FB3B8}"
+  + ".kars .dg{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.2);color:#fff}"
+  + ".kars-panolar{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:1px;background:rgba(255,255,255,.08);min-height:0}"
+  + ".kars-pano{background:#0B0D0F;display:flex;flex-direction:column;min-height:0}"
+  + ".kars-pbas{display:flex;align-items:center;gap:8px;padding:10px 12px}"
+  + ".kars-pbas select{width:auto;min-width:130px;background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.18);padding:6px 10px;font-size:13.5px}"
+  + ".kars-pbas select option{color:#15181B}"
+  + ".kars-sayac{font-size:12.5px;opacity:.7;margin-left:auto}"
+  + ".kars-gez{appearance:none;border:none;background:rgba(255,255,255,.1);color:#fff;width:38px;height:34px;border-radius:8px;font-size:18px;cursor:pointer}"
+  + ".kars-gez:hover{background:rgba(255,255,255,.2)}"
+  + ".kars-resim{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:6px 10px}"
+  + ".kars-resim img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px}"
+  + ".kars-resim .not{color:rgba(255,255,255,.6)}"
+  + ".kars-dad{font-size:11.5px;opacity:.55;padding:0 12px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
+  + "@media (max-width:760px){.kars-panolar{grid-template-columns:1fr;grid-template-rows:1fr 1fr}.kars-ust{gap:8px}.kars-cipler{order:3;flex-basis:100%}.kars-esz{margin-left:auto}}";
+function ekStilKur(){
+  if($("ek-stil")) return;
+  var st = document.createElement("style");
+  st.id = "ek-stil"; st.textContent = EK_STIL;
+  document.head.appendChild(st);
+}
+
+/* =========================================================
    9. SEKMELER, OLAYLAR, AÇILIŞ
    ========================================================= */
 function sekmeSec(hangi){
@@ -1435,6 +1988,16 @@ function sekmeSec(hangi){
 function olaylariBagla(){
   qEl = $("q"); sonucEl = $("sonuclar"); sayimEl = $("sayim");
   qEl.addEventListener("input", ciz);
+  ekStilKur();
+  if(!$("excelaktar")){
+    var sag = document.createElement("span"); sag.className = "sag";
+    sag.innerHTML = '<button type="button" class="dg dg-mini" id="excelaktar" title="Listelenen hastaları Excel dosyası olarak indir">Excel’e aktar</button>';
+    sayimEl.parentNode.appendChild(sag);
+  }
+  $("excelaktar").addEventListener("click", exceleAktar);
+  $("ntani").setAttribute("list", "tanilistesi");
+  $("ntani").addEventListener("input", taniOnizle);
+  window.addEventListener("hashchange", function(){ aramaAdresiOku(); bekleyenAramayiUygula(); });
 
   $("tab-ara").addEventListener("click", function(){ sekmeSec("ara"); });
   $("tab-yeni").addEventListener("click", function(){ sekmeSec("yeni"); });
@@ -1470,6 +2033,8 @@ function olaylariBagla(){
                function(){ return hastalariBirlestir(pb); }, "Birleştir", "Birleştiriliyor…");
       return;
     }
+    var ka = e.target.closest("[data-karsilastir]");
+    if(ka){ var pk = kartHastasi(ka); if(pk) karsilastirAc(pk); return; }
     var ve = e.target.closest("[data-vizitekle]");
     if(ve){ var pv = kartHastasi(ve); if(pv) vizitEkleBaslat(pv); return; }
     var td = e.target.closest("[data-taniduzenle]");
@@ -1540,6 +2105,7 @@ function uygulamayiAc(){
   $("uygulama").hidden = false;
   var z = dizinYukle();
   cipleriKur(); ciz(); formCiz();
+  bekleyenAramayiUygula();
   if(z){
     durumYaz("Drive kontrol ediliyor…", "");
     setTimeout(function(){ otoSenk(true); }, 400);
@@ -1551,11 +2117,12 @@ function uygulamayiAc(){
     + '</div>';
   sayimEl.innerHTML = 'Drive okunuyor…';
   dizinKur(function(m){ durumYaz(m, ""); })
-    .then(function(n){ cipleriKur(); ciz(); formCiz(); durumYaz(n + " hasta yüklendi.", "iyi"); })
+    .then(function(n){ cipleriKur(); ciz(); formCiz(); bekleyenAramayiUygula(); durumYaz(n + " hasta yüklendi.", "iyi"); })
     .catch(function(err){ durumYaz(err.message, "kotu"); });
 }
 
 function baslat(){
+  aramaAdresiOku();
   clientId = depoOku(AY_CID, null) || (window.ARSIV_CLIENT_ID || null);
   var kayitliJeton = null;
   try{ kayitliJeton = JSON.parse(sessionStorage.getItem("arsiv-jeton") || "null"); }catch(e){}
@@ -1588,7 +2155,7 @@ function baslat(){
     if(!clientId){ kapakDurum("Önce Client ID gerekiyor.", "kotu"); return; }
     if(!jetonKur()){ kapakDurum("Google kitaplığı yüklenemedi — sayfayı yenile.", "kotu"); return; }
     kapakDurum("Google penceresi açılıyor…", "bilgi");
-    jetonIste(false).then(function(){ uygulamayiAc(); })
+    jetonIste(true).then(function(){ uygulamayiAc(); })
       .catch(function(err){ kapakDurum(err.message, "kotu"); });
   });
 
